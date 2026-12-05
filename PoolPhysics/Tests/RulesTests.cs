@@ -43,6 +43,7 @@ namespace PoolPhysics.Sim
             Rotation();
             Straight();
             Killer();
+            Snooker();
             Engine();
             Console.WriteLine(FAILS == 0 ? "RULES: ALL PASS" : $"RULES: {FAILS} FAILED");
         }
@@ -195,6 +196,43 @@ namespace PoolPhysics.Sim
             v = ChineseKillerRules.EvaluateShot(ev, CUE, nums, st4);
             Check(!v.MatchOver && v.SurvivorsRemaining == 2 && v.ShooterContinues && v.NextStriker == 0,
                   $"kill S4: 3-player, one kill -> continues, not over (survivors={v.SurvivorsRemaining} next={v.NextStriker})");
+        }
+
+        // ---- snooker via the unified engine ----
+        static void Snooker()
+        {
+            // legal red pot: hit red (value 1), pot it -> +1, continues, frame not won
+            var eng = new PoolRulesEngine(GameVariant.Snooker);
+            eng.ConfigureSnooker(SnookerBallOn.Red, 15);
+            var values = new[] { 0, 1, 7 };   // idx0 cue, idx1 red, idx2 black
+            var ev = new List<EventSimulator.PoolEventSim> { BB(CUE, 1), Pot(1) };
+            var o = eng.SubmitShot(ev, CUE, values, false, Vector2.Zero, new List<Vector2>(), 0f, 3.57f, -1f);
+            Check(!o.IsFoul && o.PointsAwarded == 1 && o.ShooterContinues && !o.RackWon,
+                  $"snk S1: legal red +1 continues (foul={o.Foul} pts={o.PointsAwarded} won={o.RackWon})");
+
+            // wrong ball-on: hit black (value 7) while reds remain -> foul
+            var eng2 = new PoolRulesEngine(GameVariant.Snooker);
+            eng2.ConfigureSnooker(SnookerBallOn.Red, 15);
+            ev = new List<EventSimulator.PoolEventSim> { BB(CUE, 2), Pot(2) };
+            o = eng2.SubmitShot(ev, CUE, values, false, Vector2.Zero, new List<Vector2>(), 0f, 3.57f, -1f);
+            Check(o.IsFoul && o.Foul == RulesFoul.WrongFirstContact,
+                  $"snk S2: wrong ball-on foul (foul={o.Foul})");
+
+            // final black legal -> frame won, RacksWon real
+            var eng3 = new PoolRulesEngine(GameVariant.Snooker);
+            eng3.ConfigureSnooker(SnookerBallOn.ColoursInOrder, 0);
+            ev = new List<EventSimulator.PoolEventSim> { BB(CUE, 2), Pot(2) };   // hit+pot black (value 7)
+            o = eng3.SubmitShot(ev, CUE, values, false, Vector2.Zero, new List<Vector2>(), 0f, 3.57f, -1f);
+            Check(o.RackWon && o.MatchOver && o.RacksWonSnapshot[0] == 1,
+                  $"snk S3: final black -> frame won (won={o.RackWon} racks=[{o.RacksWonSnapshot[0]},{o.RacksWonSnapshot[1]}])");
+
+            // scratch -> foul, ball-in-hand
+            var eng4 = new PoolRulesEngine(GameVariant.Snooker);
+            eng4.ConfigureSnooker(SnookerBallOn.Red, 15);
+            ev = new List<EventSimulator.PoolEventSim> { BB(CUE, 1), Pot(CUE) };
+            o = eng4.SubmitShot(ev, CUE, values, false, Vector2.Zero, new List<Vector2>(), 0f, 3.57f, -1f);
+            Check(o.IsFoul && o.BallInHandForOpponent && o.Foul == RulesFoul.CueScratch,
+                  $"snk S4: scratch foul (foul={o.Foul})");
         }
 
         // ---- engine facade ----

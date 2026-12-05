@@ -38,6 +38,8 @@ namespace PoolPhysics.Sim
         float _potToleranceM = -1f;                       // <0 disables the called-pocket check
         int _targetScore = StraightPoolRules.DefaultTargetScore;
         ChineseKillerState _killer;
+        SnookerBallOn _snookerBallOn = SnookerBallOn.Red;
+        int _snookerReds = 15;
 
         /// <summary>Geometry the current variant wants — the bridge reads this to auto-scale the bay.</summary>
         public TableGeometrySpec Geometry => TableGeometrySpec.ForVariant(Variant);
@@ -64,6 +66,8 @@ namespace PoolPhysics.Sim
             Scores = new[] { 0, 0 };
             IsBreakShot = true;
             _calledBall = 0;
+            _snookerBallOn = SnookerBallOn.Red;
+            _snookerReds = 15;
             if (Variant == GameVariant.ChineseKiller && _killer == null)
                 _killer = ChineseKillerState.Create(2, new[] { 1, 2 }); // default 2-player killer; owner can re-assign
         }
@@ -106,6 +110,7 @@ namespace PoolPhysics.Sim
                 case GameVariant.Rotation:  return SubmitRotation(events, cueIndex, numberBySimIndex);
                 case GameVariant.Straight:  return SubmitStraight(events, cueIndex, numberBySimIndex, cueEscapedTable);
                 case GameVariant.ChineseKiller: return SubmitKiller(events, cueIndex, numberBySimIndex);
+                case GameVariant.Snooker:   return SubmitSnooker(events, cueIndex, numberBySimIndex, cueEscapedTable);
                 default:                    return SubmitLegacy(events, cueIndex, numberBySimIndex, cueEscapedTable);
             }
         }
@@ -212,6 +217,40 @@ namespace PoolPhysics.Sim
             return o;
         }
 
+        // ---- snooker (win-layer view; detailed scoring stays in SnookerScoreManager) ----
+        ShotOutcome SubmitSnooker(IReadOnlyList<EventSimulator.PoolEventSim> events, int cueIndex,
+                                  IReadOnlyList<int> values, bool escaped)
+        {
+            var v = SnookerRules.EvaluateShot(events, cueIndex, values, _snookerReds, _snookerBallOn, escaped, IsBreakShot);
+            var o = new ShotOutcome { IsFoul = v.Foul != SnookerFoul.None, Foul = MapSnookerFoul(v.Foul) };
+            o.PointsAwarded = v.PointsForShooter;
+            o.BallInHandForOpponent = v.BallInHandForOpponent;
+            foreach (int val in v.PottedValues) o.PottedThisShot.Add(val);
+
+            if (v.Foul == SnookerFoul.None)
+            {
+                _snookerReds -= v.RedsPotted;
+                if (_snookerReds < 0) _snookerReds = 0;
+                if (_snookerReds == 0 && _snookerBallOn == SnookerBallOn.Red) _snookerBallOn = SnookerBallOn.ColoursInOrder;
+            }
+            if (v.FrameWon) { o.RackWon = true; o.MatchOver = true; o.WinnerIndex = Striker; RacksWon[Striker]++; }
+            else if (v.ShooterContinues) o.ShooterContinues = true;
+            else PassTurn();
+            AdvanceAfterShot();
+            o.Scores = (int[])Scores.Clone();
+            o.RacksWonSnapshot = (int[])RacksWon.Clone();
+            o.StrikerAfter = Striker;
+            return o;
+        }
+
+        /// <summary>Set the snooker frame state for the engine's win-layer view (does not touch
+        /// SnookerScoreManager's authoritative point engine; used for unified headless testing).</summary>
+        public void ConfigureSnooker(SnookerBallOn ballOn, int redsRemaining)
+        {
+            _snookerBallOn = ballOn;
+            _snookerReds = redsRemaining < 0 ? 0 : (redsRemaining > 15 ? 15 : redsRemaining);
+        }
+
         // ---- nine/eight/snooker pass-through: conservative turn rule, no rack accounting ----
         ShotOutcome SubmitLegacy(IReadOnlyList<EventSimulator.PoolEventSim> events, int cueIndex,
                                  IReadOnlyList<int> numbers, bool escaped)
@@ -279,6 +318,14 @@ namespace PoolPhysics.Sim
             ChineseKillerFoul.NoContact => RulesFoul.NoContact,
             ChineseKillerFoul.CueScratch => RulesFoul.CueScratch,
             ChineseKillerFoul.CueOutOfBounds => RulesFoul.CueOutOfBounds,
+            _ => RulesFoul.None
+        };
+        static RulesFoul MapSnookerFoul(SnookerFoul f) => f switch
+        {
+            SnookerFoul.NoContact => RulesFoul.NoContact,
+            SnookerFoul.WrongBallOn => RulesFoul.WrongFirstContact,
+            SnookerFoul.CueScratch => RulesFoul.CueScratch,
+            SnookerFoul.CueOutOfBounds => RulesFoul.CueOutOfBounds,
             _ => RulesFoul.None
         };
     }

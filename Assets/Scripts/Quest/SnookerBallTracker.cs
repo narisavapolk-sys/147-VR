@@ -122,6 +122,12 @@ public sealed class SnookerBallTracker : MonoBehaviour
         _previousY.Clear();
         foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
         {
+            // The table root is a container, never a ball. Its name may incidentally contain a
+            // ball token (e.g. "…Cue…Table"), which SnookerPoints would misread as points==0 and
+            // create a phantom second cue. Exclude it explicitly.
+            if (child == root)
+                continue;
+
             // Only active hierarchy is authoritative for gameplay balls. Inactive legacy
             // visual ball sets remain available for presentation but must not enter M5 state.
             if (!child.gameObject.activeInHierarchy)
