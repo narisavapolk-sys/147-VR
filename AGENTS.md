@@ -48,3 +48,11 @@
 - **การเปิด GUI editor = re-serialize scene ที่ dirty ลงดิสก์อัตโนมัติ** (WipRoom mtime เปลี่ยน 2 ครั้งโดยไม่มีใครสั่ง save) → ทำ verification ผ่าน batchmode ให้มากที่สุด; ถ้าเปิด GUI แล้ว scene dirty ให้ stash/revert ก่อน domain reload
 - **Preflight ก่อนแตะ Unity หนักเสมอ:** `Get-Process Unity,UnityPackageManager,blender` (ต้องไม่มี instance ซ้ำ) + free RAM ≥6 GB; ถ้าต่ำกว่า → ปิด Blender/Chrome/แอปหนักก่อน หรือเลื่อนงาน
 - **100% disk บนเครื่องนี้มักเกิดจาก Defender QuickScan (MsMpEng)** → ใช้ exclusion dev-folder (มี script `147VR_Defender_quiet.ps1`) ไม่ใช่ปิด Defender ถาวร
+
+## LIGHTING BAKE — MANDATORY SAFE METHOD (ทุก agent, ใช้ตอนแต่งฉาก/ลงของใหม่แล้วต้อง re-bake)
+> ห้ามเปิด GUI แล้วกด "Generate Lighting" บน WipRoom (bake หนัก = freeze). ใช้ batchmode ผ่าน `Assets/Editor/QuestLightingBake.cs`:
+- **Setup cheap:** `Unity_Safe_Batch_Launch.ps1 -LogName L -ExecuteMethod "QuestLightingBake.Setup"` → ตั้ง res/512/samples + ให้แค่ 6 bay TournamentTableLight cast baked soft shadow (light)
+- **Bake:** `-ExecuteMethod "QuestLightingBake.BakeStatic"` → 61 Baked + 6 Mixed, ProgressiveGPU, **ไม่ save ก่อน bake (abort-safe)**; RAM ~11GB ไม่ freeze (พิสูจน์ 2026-12-05)
+- **ถ้า bake หนักเกิน/ค้าง:** kill Unity ได้ — ไฟล์ scene ไม่พัง (ยังไม่ save) แล้วใช้ `QuestLightingBake.RealtimeFallback` ให้ scene สว่าง/buildable ชั่วคราว
+- **ความละเอียด:** `BakeStatic` ใช้ res ตาม Setup (ปัจจุบัน 4 = placeholder เบลอ) → ก่อน final ให้ยก `lightmapResolution` เป็น 12–16 แล้ว re-bake (ยัง batchmode ปลอดภัย)
+- หลัง bake ทุกครั้ง: โม่ง eyeball ใน Unity (ห้าม decode screenshot ให้ดู) + รัน `check_project.py` + probe แสง/UV
