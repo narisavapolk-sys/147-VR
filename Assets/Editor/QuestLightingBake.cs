@@ -99,10 +99,10 @@ public static class QuestLightingBake
         {
             if (l == null) continue;
             bool baySpot = l.name.StartsWith("Bay") && l.name.Contains("TournamentTableLight");
-            l.lightmapBakeType = baySpot ? LightmapBakeType.Mixed : LightmapBakeType.Baked;
-            l.shadows = baySpot ? LightShadows.Soft : LightShadows.None;
+            // Quest budget: at most 1 dynamic (Mixed) shadow light. First bay spot stays Mixed, rest Baked.
+            if (baySpot && mixed == 0) { l.lightmapBakeType = LightmapBakeType.Mixed; l.shadows = LightShadows.Soft; mixed++; }
+            else { l.lightmapBakeType = LightmapBakeType.Baked; l.shadows = LightShadows.None; baked++; }
             EditorUtility.SetDirty(l);
-            if (baySpot) mixed++; else baked++;
         }
         // Do NOT save before baking: if the bake is aborted (freeze guard), the scene file stays in its
         // current functional state instead of being left with baked-mode lights and zero lightmaps.
