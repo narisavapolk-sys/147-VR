@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using UnityEditor;
@@ -179,6 +180,45 @@ public static class QuestLightingBake
 
         var lms = LightmapSettings.lightmaps;
         log.AppendLine($"bake done. charts={lms.Length}");
+        var sc2 = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        EditorSceneManager.MarkSceneDirty(sc2);
+        EditorSceneManager.SaveScene(sc2);
+        AssetDatabase.SaveAssets();
+        Report(log);
+    }
+
+    // AAA item 2: desaturate the purple/burgundy wall+velvet materials that bleed magenta into GI,
+    // then re-bake. Owner approved applying. Headless; saves on success.
+    public static void AAAFix2()
+    {
+        var log = new StringBuilder();
+        var sc = Open();
+        string[] hints = { "Wall", "Panel", "Plaster", "Damask", "Backdrop", "Curtain", "Velvet", "Burgundy" };
+        var seen = new HashSet<Material>();
+        int changed = 0;
+        foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+        {
+            if (r == null) continue;
+            bool nameHit = false; foreach (var h in hints) if (r.name.IndexOf(h, System.StringComparison.OrdinalIgnoreCase) >= 0) { nameHit = true; break; }
+            if (!nameHit) continue;
+            foreach (var mat in r.sharedMaterials)
+            {
+                if (mat == null || !seen.Add(mat) || !mat.HasProperty("_BaseColor")) continue;
+                Color c = mat.GetColor("_BaseColor");
+                float mx = Mathf.Max(c.r, c.g, c.b), mn = Mathf.Min(c.r, c.g, c.b);
+                float sat = mx <= 0f ? 0f : (mx - mn) / mx;
+                bool purple = c.b > c.g * 1.25f && c.r > c.g * 1.1f && sat > 0.25f;
+                if (sat < 0.18f && !purple) continue;
+                float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+                Color des = new Color(Mathf.Lerp(c.r, lum, 0.35f) * 0.92f, Mathf.Lerp(c.g, lum, 0.35f) * 0.92f, Mathf.Lerp(c.b, lum, 0.35f) * 0.92f, c.a);
+                mat.SetColor("_BaseColor", des);
+                EditorUtility.SetDirty(mat);
+                changed++;
+            }
+        }
+        log.AppendLine($"AAAFix2: desaturated {changed} saturated/purple materials; re-baking (res24)...");
+        Lightmapping.Bake();
+        log.AppendLine("bake done. charts=" + LightmapSettings.lightmaps.Length);
         var sc2 = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
         EditorSceneManager.MarkSceneDirty(sc2);
         EditorSceneManager.SaveScene(sc2);

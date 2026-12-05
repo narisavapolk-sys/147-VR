@@ -560,6 +560,7 @@ static class GoldenRunner
         string mode=args[0];
         if(mode=="nineball"){ NineBallTests.RunAll(args.Length>1?int.Parse(args[1]):150); return NineBallTests.Fails>0?1:0; }
         if(mode=="rules"){ RulesTests.RunAll(); return RulesTests.Fails>0?1:0; }
+        if(mode=="harness"){ PoolHarnessTests.RunAll(); return PoolHarnessTests.Fails>0?1:0; }
         if(mode=="save"){ PoolSaveTests.RunAll(args.Length>1?int.Parse(args[1]):300); return PoolSaveTests.Fails>0?1:0; }
         if(mode=="undo"){ PoolUndoTests.RunAll(args.Length>1?int.Parse(args[1]):200); return PoolUndoTests.Fails>0?1:0; }
         if(mode=="policy"){ PoolRuntimePolicyTests.RunAll(); return PoolRuntimePolicyTests.Fails>0?1:0; }

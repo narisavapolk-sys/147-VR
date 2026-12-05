@@ -13,6 +13,7 @@
     <Compile Include="GoldenRunner.cs" />
     <Compile Include="NineBallTests.cs" />
     <Compile Include="RulesTests.cs" />
+    <Compile Include="PoolHarnessTests.cs" />
     <Compile Include="PoolSaveTests.cs" />
     <Compile Include="PoolUndoTests.cs" />
     <Compile Include="PoolRuntimePolicyTests.cs" />
