@@ -126,14 +126,63 @@ public static class QuestLightingBake
             if (l == null || l.lightmapBakeType == LightmapBakeType.Realtime) continue;
             bool baySpot = l.name.StartsWith("Bay") && l.name.Contains("TournamentTableLight");
             l.lightmapBakeType = LightmapBakeType.Realtime;
-            l.shadows = baySpot ? LightShadows.Soft : LightShadows.None;   // one shadow light class only
+            l.shadows = baySpot ? LightShadows.Soft : LightShadows.None;
             EditorUtility.SetDirty(l);
             changed++;
         }
         EditorSceneManager.MarkSceneDirty(sc);
         EditorSceneManager.SaveScene(sc);
         AssetDatabase.SaveAssets();
-        log.AppendLine("realtimeFallback: lights switched=" + changed + " (no lightmaps needed; scene lit + buildable)");
+        log.AppendLine("realtimeFallback: lights switched=" + changed + " (no lightmaps; scene lit + buildable)");
+        Report(log);
+    }
+
+    // AAA re-bake per counsel+designer: neutralize the baked ambient (the #1 magenta cause),
+    // cap dynamic shadow lights at 2 (table spots), raise texel density + bounces/indirect for a
+    // multi-chart sharp GI. Headless; saves only after the bake completes.
+    public static void AAAFix()
+    {
+        var log = new StringBuilder();
+        var sc = Open();
+
+        // 1) Ambient: neutral, NOT purple, undo AURA's ~2.2x boost.
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.5f, 0.52f, 0.55f);   // neutral-cool grey, saturation ~0.05
+
+        // 2) Light mix: 2 hero table spots Mixed+soft shadow (Quest cap 2), rest Baked shadowless.
+        int mixed = 0, baked = 0;
+        foreach (var l in Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (l == null) continue;
+            bool baySpot = l.name.StartsWith("Bay") && l.name.Contains("TournamentTableLight");
+            if (baySpot && mixed < 2) { l.lightmapBakeType = LightmapBakeType.Mixed; l.shadows = LightShadows.Soft; mixed++; }
+            else { l.lightmapBakeType = LightmapBakeType.Baked; l.shadows = LightShadows.None; baked++; }
+            EditorUtility.SetDirty(l);
+        }
+
+        // 3) GI quality: higher texel density (multi-chart), bounces 2, more indirect, tighter AO.
+        var s = LoadSettings();
+        if (s != null)
+        {
+            s.lightmapResolution = 24f;
+            s.lightmapMaxSize = 2048;
+            s.maxBounces = 2;
+            s.directSampleCount = 16;
+            s.indirectSampleCount = 128;
+            s.environmentSampleCount = 64;
+            s.ao = true; s.aoMaxDistance = 0.4f;
+            EditorUtility.SetDirty(s);
+        }
+
+        log.AppendLine($"AAAFix: ambient neutral(0.5,0.52,0.55) mixed={mixed} baked={baked} res=24 bounces=2 indirect=128; baking...");
+        Lightmapping.Bake();
+
+        var lms = LightmapSettings.lightmaps;
+        log.AppendLine($"bake done. charts={lms.Length}");
+        var sc2 = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        EditorSceneManager.MarkSceneDirty(sc2);
+        EditorSceneManager.SaveScene(sc2);
+        AssetDatabase.SaveAssets();
         Report(log);
     }
 
