@@ -1,5 +1,7 @@
 # 147VR — Project Rules (ทุกเอไอที่เปิดโฟลเดอร์นี้ต้องอ่านก่อนทำงาน)
 
+> **GATE SYSTEM (บังคับ): อ่าน `Docs/AI_TEAM/147VR_GATE.md`** — G0 รับ lock → G2 verify headless → G3 owner-eyes (AAA/feel ห้าม AI เคลมเอง) → G1 handoff → **G4 push ต้องมี peer-AI/counsel approve + Quest build green**. ห้ามข้ามขั้น ห้าม push งานที่ยังไม่ proof.
+
 โปรเจกต์: **147VR** — VR billiards/snooker AAA (Unity 6, URP, Quest) • เจ้าของ: โม่ง (สื่อสารไทย 95% + อังกฤษ 5% แบบ dev)
 
 <!-- SKILLS-HUB v1 -->
