@@ -41,6 +41,8 @@ namespace VR147.Authority
         [SerializeField] int preferredBayIndex = -1;
         [Tooltip("Claim from the HMD pose (falls back to Camera.main in Editor play mode).")]
         [SerializeField] bool autoClaimByHeadsetPose = true;
+        [Tooltip("When NO bay is within claimRadius of the head pose (e.g. spawn/Editor camera sits far from every table), claim the closest bay anyway so a bay always owns physics and Bay5/Bay6 are never orphaned.")]
+        [SerializeField] bool claimNearestAsFallback = true;
 
         [Header("Diagnostics")]
         [SerializeField] bool logHandoffs = true;
@@ -185,7 +187,33 @@ namespace VR147.Authority
             if (preferred >= 0 && preferred < _bays.Count)
                 Claim(_bays[preferred]);
             else if (TryGetHeadPose(out Vector3 head))
-                Claim(NearestBay(head, claimRadius));
+            {
+                PoolPhysicsEventRunner near = NearestBay(head, claimRadius);
+                if (near == null && claimNearestAsFallback)
+                {
+                    // No bay within claimRadius (e.g. spawn/Editor camera sits far from every table).
+                    // Walk the bays nearest-first and claim the first whose wiring actually takes
+                    // ownership, so a broken nearest bay does not leave every bay orphaned (Bay5/Bay6).
+                    bool claimed = false;
+                    foreach (PoolPhysicsEventRunner b in BaysByDistance(head))
+                    {
+                        if (Claim(b))
+                        {
+                            claimed = true;
+                            if (logHandoffs)
+                                Debug.Log($"[Authority] no bay within {claimRadius:F2} m — fallback-claimed {b.BayName} (nearest with valid wiring) so Bay5/Bay6 stay covered.");
+                            break;
+                        }
+                        Debug.LogWarning($"[Authority] fallback skipped {b.BayName}: ownership refused (wiring incomplete).", this);
+                    }
+                    if (!claimed)
+                        Debug.LogWarning("[Authority] fallback found no claimable bay — every bay left authority to PhysX. Re-run Pass C wiring.", this);
+                }
+                else
+                {
+                    Claim(near);
+                }
+            }
             else
                 Claim(_bays[0]);
 
@@ -366,6 +394,18 @@ namespace VR147.Authority
                 }
             }
             return best;
+        }
+
+        /// <summary>Live bays ordered nearest-first (XZ) to <paramref name="worldPos"/>. Used by the
+        /// fallback claim so the closest correctly-wired bay wins even if the nearest has broken wiring.</summary>
+        System.Collections.Generic.List<PoolPhysicsEventRunner> BaysByDistance(Vector3 worldPos)
+        {
+            var list = new System.Collections.Generic.List<PoolPhysicsEventRunner>();
+            for (int i = 0; i < _bays.Count; i++)
+                if (_bays[i] != null && _bays[i].TableRootTransform != null)
+                    list.Add(_bays[i]);
+            list.Sort((a, b) => XzDistance(worldPos, TableCenter(a)).CompareTo(XzDistance(worldPos, TableCenter(b))));
+            return list;
         }
 
         // ---- Geometry helpers (used by the VR cue bridge for aiming) ----

@@ -4,6 +4,7 @@ using UnityEngine;
 using PoolPhysics.Sim;
 using PoolPhysics.Unity;
 using SimVector3 = System.Numerics.Vector3;
+using SimVector2 = System.Numerics.Vector2;
 
 namespace VR147.Authority
 {
@@ -69,6 +70,11 @@ namespace VR147.Authority
         bool _cuePotted;
         bool _settlePending;
         int _reportedFirstHitIndex = -1;
+
+        // ---- rules / win-layer (2026-12-05): per-variant rules engine + full-shot event capture ----
+        PoolRulesEngine _rules;
+        readonly List<EventSimulator.PoolEventSim> _shotEvents = new List<EventSimulator.PoolEventSim>();
+        bool _ballInHand;
 
         // ---- solo-practice UNDO state ----
         PoolUndoStack _undo;
@@ -244,6 +250,21 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             _undo = new PoolUndoStack(Mathf.Clamp(undoDepth, 1, 16));
             _shotNumber = 0;
 
+            // Rules/win-layer (2026-12-05): a fresh engine per bound bay, keyed to that bay's variant.
+            _rules = new PoolRulesEngine(runner.Variant);
+            _shotEvents.Clear();
+            _ballInHand = false;
+
+            // Auto-scale guard: warn when the bay geometry does not match the variant spec, and let an
+            // attached PoolTableGeometryScaler apply the ball/table/pocket resize (Chinese pool shrinks).
+            var geo = _rules.Geometry;
+            if (geo.BallSizeNeedsRescale(runner.BallRadius))
+                Debug.LogWarning($"[RulesBridge] {runner.BayName}: variant {runner.Variant} expects ballR={geo.BallRadius:F5} " +
+                                 $"but bay is {runner.BallRadius:F5}; attach PoolTableGeometryScaler to auto-scale ball/table/pocket.", this);
+            var scaler = runner.GetComponentInParent<PoolTableGeometryScaler>();
+            if (scaler != null)
+                scaler.ApplyVariant(runner.Variant, runner);
+
             runner.SimEvent += OnSimEvent;
             runner.ShotStarted += OnShotStarted;
             runner.ShotFinished += OnShotFinished;
@@ -288,6 +309,7 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             _objectPots = 0;
             _cuePotted = false;
             _reportedFirstHitIndex = -1;
+            _shotEvents.Clear();
 
             // Lifecycle and runner events both fire before motion. The lazy first-sim-event
             // fallback is already mid-shot and deliberately cannot create a false snapshot.
@@ -343,6 +365,9 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             }
 
             int cue = runner.CueBallIndex;
+
+            // Capture the full chronological shot log for the rules/win-layer evaluator.
+            _shotEvents.Add(ev);
 
             switch (ev.Kind)
             {
@@ -420,7 +445,7 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             bool cuePottedThisShot = _cuePotted;
             _shotOpen = false;
             Reconcile();
-            ApplyPoolTurnRule(cuePottedThisShot);
+            ApplyRulesVerdict(cuePottedThisShot);
             _shotNumber++;        // match shot count advances even when UNDO is disabled
             _undoSnapshotCapturedForShot = false;
         }
@@ -499,6 +524,83 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             }
         }
 
+        /// <summary>
+        /// Win-layer entry point (2026-12-05). For the new pool disciplines the pure
+        /// <see cref="PoolRulesEngine"/> owns the verdict (turn / score / RacksWon / ball-in-hand /
+        /// respot / win); snooker and the legacy 8/9-ball bays keep the conservative turn rule.
+        /// cueEscapedTable is passed false here — off-table escapes that produce no Pocket event are
+        /// not detected by the bridge (documented limitation; cue scratches ARE caught via the event log).
+        /// </summary>
+        void ApplyRulesVerdict(bool cuePottedThisShot)
+        {
+            PoolPhysicsEventRunner runner = _bound;
+            if (_rules == null || runner == null || _discipline != Discipline.Pool)
+            {
+                ApplyPoolTurnRule(cuePottedThisShot);
+                return;
+            }
+
+            int maxNumber = _rules.Geometry.MaxBallNumber > 0 ? _rules.Geometry.MaxBallNumber : 15;
+            int n = runner.BallCount;
+            var numbers = new int[n];
+            var active = new List<SimVector2>();
+            for (int i = 0; i < n; i++)
+            {
+                if (i == runner.CueBallIndex) { numbers[i] = 0; continue; }
+                Transform t = runner.BallTransformAt(i);
+                numbers[i] = t != null && PoolBallIdentity.TryParsePoolNumber(t.name, maxNumber, out int p) ? p : -1;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                if (i == runner.CueBallIndex) continue;
+                if (runner.TryGetSimBall(i, out Vector3 pos, out _, out _, out bool pocketed) && !pocketed)
+                    active.Add(new SimVector2(pos.x, pos.z));
+            }
+
+            Vector2 pf = runner.PlayfieldSize;
+            var foot = new SimVector2(pf.x * 0.25f, pf.y * 0.5f);
+            var outcome = _rules.SubmitShot(_shotEvents, runner.CueBallIndex, numbers, false,
+                foot, active, 0f, pf.x, -1f);
+
+            if (_turnManager != null)
+            {
+                if (outcome.ShooterContinues) _turnManager.StrikerContinues();
+                else _turnManager.NextTurn();
+            }
+            _ballInHand = outcome.BallInHandForOpponent;
+
+            for (int i = 0; i < outcome.RespotBalls.Count; i++)
+                RespotBallByNumber(outcome.RespotBalls[i]);
+
+            if (logEvents)
+                Debug.Log($"[RulesBridge] {runner.BayName} {runner.Variant}: foul={outcome.Foul} pts={outcome.PointsAwarded} " +
+                          $"continue={outcome.ShooterContinues} inhand={outcome.BallInHandForOpponent} rackWon={outcome.RackWon} " +
+                          $"winner={outcome.WinnerIndex} racks=[{_rules.RacksWon[0]},{_rules.RacksWon[1]}]");
+        }
+
+        /// <summary>Put a ball the rules engine wants back on the table into play at its home spot.</summary>
+        void RespotBallByNumber(int number)
+        {
+            PoolPhysicsEventRunner runner = _bound;
+            if (runner == null || number < 1) return;
+            int maxNumber = _rules != null && _rules.Geometry.MaxBallNumber > 0 ? _rules.Geometry.MaxBallNumber : 15;
+            for (int i = 0; i < runner.BallCount; i++)
+            {
+                if (i == runner.CueBallIndex) continue;
+                Transform t = runner.BallTransformAt(i);
+                if (t == null || !PoolBallIdentity.TryParsePoolNumber(t.name, maxNumber, out int p) || p != number)
+                    continue;
+                SnookerBallTracker.BallInfo info = _ballTracker != null ? _ballTracker.BallAt(i) : null;
+                Vector3 world = info != null && info.hasHomePosition ? info.homePosition : t.position;
+                if (runner.RestoreBall(i, world))
+                {
+                    t.position = world;
+                    if (info != null && info.potted) _ballTracker.Unpot(info);
+                }
+                return;
+            }
+        }
+
         // -----------------------------------------------------------------------
         // Solo-practice UNDO (S2 #2c) — see the class header for the gate contract.
         // -----------------------------------------------------------------------
@@ -527,7 +629,9 @@ _discipline = _ballList.Count == 0 ? Discipline.None
 
             if (_discipline == Discipline.Pool)
             {
-                int maxNumber = runner.Variant == GameVariant.EightBall ? 15 : 9;
+                int maxNumber = runner.Variant == GameVariant.EightBall ? 15
+                              : runner.Variant == GameVariant.TenBall ? 10
+                              : 9;
                 int maxBalls = maxNumber + 1;
                 var seen = new HashSet<int>();
                 for (int i = 0; i < n; i++)
@@ -644,11 +748,14 @@ _discipline = _ballList.Count == 0 ? Discipline.None
             }
             return new PoolSaveState
             {
-                RulesMode = runner.Variant == GameVariant.Snooker ? "Snooker" : (runner.Variant == GameVariant.EightBall ? "EightBall" : "NineBall"),
+                RulesMode = runner.Variant == GameVariant.Snooker ? "Snooker"
+                          : runner.Variant == GameVariant.EightBall ? "EightBall"
+                          : runner.Variant == GameVariant.TenBall ? "TenBall"
+                          : "NineBall",
                 CurrentPlayer = _turnManager != null ? ToSavePlayerIndex(_turnManager.currentPlayer) : 0,
-                RacksWon = new[] { 0, 0 },          // frame score is rules-layer territory (documented simplification)
+                RacksWon = _rules != null ? (int[])_rules.RacksWon.Clone() : new[] { 0, 0 },
                 ShotNumber = _shotNumber,
-                BallInHand = false,                 // bridge does not track ball-in-hand yet (documented simplification)
+                BallInHand = _ballInHand,            // win-layer tracks ball-in-hand per variant (2026-12-05)
                 IsBreakShot = _shotNumber == 0,
                 Balls = balls
             };

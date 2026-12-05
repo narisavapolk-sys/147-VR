@@ -5,7 +5,11 @@ namespace PoolPhysics.Sim
     {
         Snooker = 0,
         EightBall = 1,
-        NineBall = 2
+        NineBall = 2,
+        TenBall = 3,
+        Rotation = 4,        // classic 61 rotation (balls 1..15, lowest-first, sum of numbers)
+        Straight = 5,        // 14.1 continuous (called shots, 1 pt per pot, target-score win)
+        ChineseKiller = 6    // killer / endurance Chinese pool (per-player target ball, elimination)
     }
 
     /// <summary>Session policy. This is independent of the selected game variant.</summary>
